@@ -1,27 +1,86 @@
 name: Docker Deploy
 
 # Manual only for now: a release is `gh workflow run docker-deploy.yml`
-# (or Actions -> Run workflow) on main. Restore the push and pull_request
-# triggers to release on every merge again.
+# (or Actions -> Run workflow) on main. Add push/pull_request triggers back
+# to release on every merge again.
+#
+# Built with paws (https://github.com/mbround18/paws), the same way
+# showcase-yourself releases: the version comes from `paws semver`,
+# `paws docker` builds and pushes mbround18/helm-hub:<version>, then the
+# tagger pushes the matching git tag and GitHub Release.
 on:
   workflow_dispatch:
 
-# example change to trigger ci 11
+concurrency:
+  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
 
 permissions:
-  packages: write
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
-  docker_release:
-    # gh-reusable docker-release.yaml @ v0.0.6:
-    # https://github.com/mbround18/gh-reusable/releases/tag/v0.0.6
-    uses: mbround18/gh-reusable/.github/workflows/docker-release.yaml@v0.0.6
-    with:
-      image: ${{ vars.DOCKER_USERNAME }}/helm-hub
-      dockerhub_username: ${{ vars.DOCKER_USERNAME }}
-      context: "."
-      dockerfile: "./Dockerfile"
-    secrets:
-      DOCKER_TOKEN: ${{ secrets.DOCKER_TOKEN }}
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: mbround18/paws/actions/paws-up@main
+
+      - name: Resolve release version
+        id: resolve
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            version="${{ github.ref_name }}"
+          else
+            version=$(paws semver --branch main)
+          fi
+          echo "Resolved version: $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  docker-release:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: mbround18/paws/actions/paws-up@main
+
+      - name: paws docker
+        env:
+          DOCKER_TOKEN: ${{ secrets.DOCKER_TOKEN }}
+        run: |
+          paws docker \
+            --image mbround18/helm-hub \
+            --version "${{ needs.version.outputs.version }}" \
+            --dockerfile Dockerfile \
+            --context . \
+            --with-latest \
+            --label org.opencontainers.image.source=https://github.com/mbround18/helm-hub \
+            --dockerhub-username mbround18
+
+  tagger:
+    needs: [version, docker-release]
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: mbround18/paws/actions/paws-up@main
+
+      - name: Compute and push next tag
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: paws semver --branch main --push
