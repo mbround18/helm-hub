@@ -85,7 +85,7 @@ tracing-subscriber = { version = "0.3.23", features = [
 ] }
 
 # Metrics — Prometheus scrape endpoint
-metrics = "0.24.6"
+metrics = "0.25.0"
 metrics-exporter-prometheus = "0.18.3"
 
 # OpenTelemetry — optional OTLP export (activated when OTEL_EXPORTER_OTLP_ENDPOINT is set)
