@@ -126,7 +126,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 #   unfixed HIGH/CRITICAL CVEs; the Alpine equivalents are patched.
 #   The bundled SQLite in the Rust binary requires only musl (already present).
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-FROM alpine:3.23 AS runtime
+FROM alpine:3.25 AS runtime
 
 # ── System packages ───────────────────────────────────────────────────────────
 # Create the service users first, with the UIDs/GIDs the earlier Debian image
