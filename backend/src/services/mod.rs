@@ -6,6 +6,7 @@ pub mod github_sync;
 pub mod gitlab_sync;
 pub mod metrics;
 pub mod observability;
+pub mod partitions;
 pub mod quota;
 pub mod rate_limiter;
 pub mod seo;
