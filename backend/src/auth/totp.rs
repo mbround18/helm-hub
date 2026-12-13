@@ -47,3 +47,19 @@ fn build_totp(username: &str, secret_b32: &str, issuer: &str) -> Result<TOTP, Ap
     )
     .map_err(|e| AppError::Internal(e.to_string()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generate_secret_is_160_bit_base32_and_random() {
+        let a = generate_secret();
+        let b = generate_secret();
+        // 20 bytes -> 32 unpadded base32 characters.
+        assert_eq!(a.len(), 32);
+        assert!(a.chars().all(|c| c.is_ascii_uppercase() || ('2'..='7').contains(&c)));
+        assert_ne!(a, b);
+        assert!(provisioning_uri("alice", &a, "helm-hub").is_ok());
+    }
+}
