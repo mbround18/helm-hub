@@ -121,13 +121,16 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 # Stage 3 — Runtime image
-#   Debian Bookworm slim + ClamAV daemon + freshclam + tini.
+#   Debian Trixie slim + ClamAV daemon + freshclam + tini.
 #   The bundled SQLite in the Rust binary requires only glibc (already present).
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-FROM debian:trixie AS runtime
+FROM debian:trixie-slim AS runtime
 
 # ── System packages ───────────────────────────────────────────────────────────
-RUN apt-get update && apt-get install -y \
+# Upgrade the base first so every rebuild picks up Debian security fixes, and
+# skip recommends so only what the service actually needs is installed.
+RUN apt-get update && apt-get upgrade -y \
+    && apt-get install -y --no-install-recommends \
     # ClamAV engine + daemon + auto-updater
     clamav \
     clamav-daemon \
@@ -136,9 +139,8 @@ RUN apt-get update && apt-get install -y \
     tini \
     # TLS certificates (freshclam contacts the update mirrors over HTTPS)
     ca-certificates \
+    # PostgreSQL client library (diesel "postgres" feature links libpq)
     libpq5 \
-    glibc-source \
-    libc6 \    
     && rm -rf /var/lib/apt/lists/*
 
 # ── ClamAV configuration ──────────────────────────────────────────────────────
