@@ -24,6 +24,13 @@ async fn main() {
 
     run_migrations(&config.database_url);
 
+    // ── Partition maintenance ────────────────────────────────────────────────
+    // audit_logs/downloads need a partition per month. Never fails startup.
+    helm_hub_backend::services::partitions::run_once(&pool).await;
+    tokio::spawn(
+        helm_hub_backend::services::partitions::start_background_maintenance(pool.clone()),
+    );
+
     std::fs::create_dir_all(&config.charts_storage_path)
         .expect("Failed to create chart storage directory");
 
