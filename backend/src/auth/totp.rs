@@ -1,5 +1,5 @@
 use base32::{Alphabet, encode};
-use rand_core_06::{OsRng, RngCore};
+use rand::{TryRng, rngs::SysRng};
 use totp_rs::{Algorithm, Secret, TOTP};
 
 use crate::error::AppError;
@@ -7,7 +7,9 @@ use crate::error::AppError;
 /// Generate a new random base-32 TOTP secret.
 pub fn generate_secret() -> String {
     let mut bytes = [0u8; 20]; // 160-bit secret
-    OsRng.fill_bytes(&mut bytes);
+    SysRng
+        .try_fill_bytes(&mut bytes)
+        .expect("OS random number generator unavailable");
     encode(Alphabet::Rfc4648 { padding: false }, &bytes)
 }
 

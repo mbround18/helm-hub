@@ -1,24 +1,23 @@
 use argon2::{
     Argon2,
-    password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
+    password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash},
 };
-use rand_core_06::OsRng;
 
 use crate::error::AppError;
 
 pub fn hash_password(password: &str) -> Result<String, AppError> {
-    let salt = SaltString::generate(&mut OsRng);
-    let argon2 = Argon2::default();
-    argon2
-        .hash_password(password.as_bytes(), &salt)
+    // argon2 generates a random 16-byte salt from the OS RNG.
+    Argon2::default()
+        .hash_password(password.as_bytes())
         .map(|h| h.to_string())
         .map_err(|e| AppError::Internal(e.to_string()))
 }
 
 pub fn verify_password(password: &str, hash: &str) -> Result<bool, AppError> {
-    let parsed = PasswordHash::new(hash).map_err(|e| AppError::Internal(e.to_string()))?;
+    // Parse first so a malformed stored hash is an error, not a mismatch.
+    PasswordHash::new(hash).map_err(|e| AppError::Internal(e.to_string()))?;
     Ok(Argon2::default()
-        .verify_password(password.as_bytes(), &parsed)
+        .verify_password(password.as_bytes(), hash)
         .is_ok())
 }
 

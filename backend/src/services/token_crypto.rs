@@ -5,15 +5,16 @@
 //! of the same plaintext produce different ciphertexts.
 
 use aes_gcm::{
-    AeadCore, Aes256Gcm, KeyInit,
-    aead::{Aead, OsRng},
+    Aes256Gcm, KeyInit,
+    aead::{Aead, Generate, Nonce},
 };
 
 use crate::error::AppError;
 
 pub fn encrypt_token(plaintext: &str, key: &[u8; 32]) -> Result<String, AppError> {
     let cipher = Aes256Gcm::new(key.into());
-    let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
+    // Fresh random 96-bit nonce from the OS RNG.
+    let nonce = Nonce::<Aes256Gcm>::generate();
     let ciphertext = cipher
         .encrypt(&nonce, plaintext.as_bytes())
         .map_err(|e| AppError::Internal(format!("Token encryption failed: {e}")))?;
@@ -34,7 +35,7 @@ pub fn decrypt_token(stored: &str, key: &[u8; 32]) -> Result<String, AppError> {
     if nonce_bytes.len() != 12 {
         return Err(AppError::Internal("Invalid token nonce length".into()));
     }
-    let mut nonce = aes_gcm::Nonce::default();
+    let mut nonce = Nonce::<Aes256Gcm>::default();
     nonce.copy_from_slice(&nonce_bytes);
 
     let ct =
