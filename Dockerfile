@@ -50,11 +50,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 #   Builds and caches all transitive dependencies using the recipe.
 #   libsqlite3-sys uses the "bundled" feature so no host sqlite3-dev needed.
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-FROM rust:1.95 AS rust-cacher
+FROM rust:1.95-alpine AS rust-cacher
 
-RUN apt-get update && apt-get install -y \
-    pkg-config \
-    && rm -rf /var/lib/apt/lists/*
+RUN apk add --no-cache build-base pkgconf libpq-dev
+# Link dynamically against musl so libpq can come from the runtime image.
+ENV RUSTFLAGS="-C target-feature=-crt-static"
 
 RUN cargo install cargo-chef --locked
 
@@ -69,11 +69,11 @@ RUN cargo chef cook --release --recipe-path recipe.json
 #   This stage can be skipped during development with:
 #     docker build --target backend-builder -t helm-hub-dev
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-FROM rust:1.95 AS backend-tester
+FROM rust:1.95-alpine AS backend-tester
 
-RUN apt-get update && apt-get install -y \
-    pkg-config \
-    && rm -rf /var/lib/apt/lists/*
+RUN apk add --no-cache build-base pkgconf libpq-dev
+# Link dynamically against musl so libpq can come from the runtime image.
+ENV RUSTFLAGS="-C target-feature=-crt-static"
 
 WORKDIR /app
 
@@ -102,11 +102,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 # Stage 2d — Rust application build
 #   Only this layer is rebuilt when application source changes.
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-FROM rust:1.95 AS backend-builder
+FROM rust:1.95-alpine AS backend-builder
 
-RUN apt-get update && apt-get install -y \
-    pkg-config \
-    && rm -rf /var/lib/apt/lists/*
+RUN apk add --no-cache build-base pkgconf libpq-dev
+# Link dynamically against musl so libpq can come from the runtime image.
+ENV RUSTFLAGS="-C target-feature=-crt-static"
 
 WORKDIR /app
 
@@ -121,62 +121,68 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 # Stage 3 — Runtime image
-#   Debian Trixie slim + ClamAV daemon + freshclam + tini.
-#   The bundled SQLite in the Rust binary requires only glibc (already present).
+#   Alpine + ClamAV daemon + freshclam + tini. Alpine rather than Debian
+#   because Debian's clamav pulls in libxml2/util-linux/ncurses releases with
+#   unfixed HIGH/CRITICAL CVEs; the Alpine equivalents are patched.
+#   The bundled SQLite in the Rust binary requires only musl (already present).
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-FROM debian:trixie-slim AS runtime
+FROM alpine:3.23 AS runtime
 
 # ── System packages ───────────────────────────────────────────────────────────
-# Upgrade the base first so every rebuild picks up Debian security fixes, and
-# skip recommends so only what the service actually needs is installed.
-RUN apt-get update && apt-get upgrade -y \
-    && apt-get install -y --no-install-recommends \
+# Create the service users first, with the UIDs/GIDs the earlier Debian image
+# used (helmhub 995, clamav 996), so files already on the /data volume keep
+# matching owners. The clamav package reuses an existing clamav user.
+RUN addgroup -S -g 996 clamav \
+    && adduser -S -D -H -u 996 -G clamav -h /var/lib/clamav -s /sbin/nologin clamav \
+    && addgroup -S -g 995 helmhub \
+    && adduser -S -D -H -u 995 -G helmhub -s /sbin/nologin helmhub \
+    && addgroup helmhub clamav
+
+# Upgrade the base first so every rebuild picks up Alpine security fixes.
+RUN apk upgrade --no-cache \
+    && apk add --no-cache \
     # ClamAV engine + daemon + auto-updater
     clamav \
     clamav-daemon \
-    clamav-freshclam \
+    freshclam \
     # Lightweight init — handles signal forwarding and zombie reaping
     tini \
     # TLS certificates (freshclam contacts the update mirrors over HTTPS)
     ca-certificates \
     # PostgreSQL client library (diesel "postgres" feature links libpq)
-    libpq5 \
-    && rm -rf /var/lib/apt/lists/*
+    libpq \
+    # Rust runtime unwinder
+    libgcc \
+    # entrypoint.sh is a bash script
+    bash
 
 # ── ClamAV configuration ──────────────────────────────────────────────────────
 #
-# Debian ships a template at /etc/clamav/clamd.conf.  We patch exactly the
-# settings that matter for containerised use; everything else stays at its
-# well-tested default.
-RUN sed -i \
+# Drop the packaged values for the settings that matter in a container (set
+# or commented out) and append ours; everything else stays at its default.
+RUN sed -i -E \
+    -e '/^#?(LocalSocket|LocalSocketMode|LocalSocketGroup|TCPSocket|LogFile|LogVerbose|Foreground) /d' \
+    /etc/clamav/clamd.conf \
+    && printf '%s\n' \
     # Unix socket path — must match CLAMD_SOCKET env var in the Rust service
-    -e 's|^LocalSocket .*|LocalSocket /var/run/clamav/clamd.ctl|' \
-    # Allow connections from processes not owned by clamav (our Rust binary)
-    -e 's|^LocalSocketMode .*|LocalSocketMode 660|' \
-    # Allow the clamav group to connect
-    -e 's|^LocalSocketGroup .*|LocalSocketGroup clamav|' \
-    # Disable remote TCP socket — Unix socket only
-    -e 's|^#TCPSocket|#TCPSocket|' \
-    # Let clamd log to the foreground process stream; explicit log files
-    # against /dev/stdout or /proc/self/fd/1 fail in this container.
-    -e '/^#\?LogFile /d' \
-    -e 's|^#LogVerbose.*|LogVerbose yes|' \
+    'LocalSocket /var/run/clamav/clamd.ctl' \
+    # Allow connections from the clamav group (our Rust binary's user is in it)
+    'LocalSocketMode 660' \
+    'LocalSocketGroup clamav' \
+    # Log to the foreground process stream; no TCP socket, no log file
+    'LogVerbose yes' \
     # Do not detach (we manage the process directly)
-    -e 's|^Foreground .*|Foreground yes|' \
-    /etc/clamav/clamd.conf || true
+    'Foreground yes' \
+    >> /etc/clamav/clamd.conf
 
 # freshclam.conf: remove file logging and let the CLI write to stdout
-RUN sed -i \
-    -e '/^#\?UpdateLogFile /d' \
-    -e 's|^Foreground .*|Foreground yes|' \
-    /etc/clamav/freshclam.conf || true
+RUN sed -i -E -e '/^#?(UpdateLogFile|Foreground) /d' /etc/clamav/freshclam.conf \
+    && echo 'Foreground yes' >> /etc/clamav/freshclam.conf
 
 # ── App user & directories ────────────────────────────────────────────────────
 #
-# The Rust binary runs as "helmhub" which is added to the "clamav" group so it
-# can open the Unix socket (mode 660, group clamav).
-RUN useradd -r -s /sbin/nologin -G clamav helmhub
-
+# The Rust binary runs as "helmhub" (created above) which is in the "clamav"
+# group so it can open the Unix socket (mode 660, group clamav).
 RUN mkdir -p \
     /app \
     /data/charts \
@@ -209,5 +215,5 @@ EXPOSE 3000 9090
 
 # tini as PID 1 — forwards signals and reaps zombie processes created when
 # we background clamd in the entrypoint.
-ENTRYPOINT ["/usr/bin/tini", "--", "/app/entrypoint.sh"]
+ENTRYPOINT ["/sbin/tini", "--", "/app/entrypoint.sh"]
 CMD ["/app/helm-hub"]
