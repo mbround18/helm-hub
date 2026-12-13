@@ -3,9 +3,9 @@
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 # Stage 1 — Frontend build
-#   Node 24 Alpine: install dependencies, run Vite production build.
+#   Node 26 Alpine: install dependencies, run Vite production build.
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-FROM node:24-alpine AS frontend-builder
+FROM node:26-alpine AS frontend-builder
 
 RUN npm install -g pnpm@10
 

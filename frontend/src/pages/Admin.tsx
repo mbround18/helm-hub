@@ -1,11 +1,19 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
-  useReactTable,
-  getCoreRowModel,
-  getFilteredRowModel,
-  getSortedRowModel,
-  getPaginationRowModel,
+  useTable,
+  tableFeatures,
+  columnFilteringFeature,
+  globalFilteringFeature,
+  rowSortingFeature,
+  rowPaginationFeature,
+  createFilteredRowModel,
+  createSortedRowModel,
+  createPaginatedRowModel,
+  sortFn_alphanumeric,
+  sortFn_basic,
+  sortFn_datetime,
+  sortFn_text,
   createColumnHelper,
   flexRender,
   type SortingState,
@@ -405,7 +413,25 @@ function ProviderForm({
 
 // ── Users table ───────────────────────────────────────────────────────────────
 
-const columnHelper = createColumnHelper<AdminUser>();
+// Search, sort and paginate. The sort functions are the ones v8's "auto"
+// sorting chose from; global filtering defaults to includesString.
+const userTableFeatures = tableFeatures({
+  columnFilteringFeature,
+  globalFilteringFeature,
+  rowSortingFeature,
+  rowPaginationFeature,
+  filteredRowModel: createFilteredRowModel(),
+  sortedRowModel: createSortedRowModel(),
+  paginatedRowModel: createPaginatedRowModel(),
+  sortFns: {
+    alphanumeric: sortFn_alphanumeric,
+    basic: sortFn_basic,
+    datetime: sortFn_datetime,
+    text: sortFn_text,
+  },
+});
+
+const columnHelper = createColumnHelper<typeof userTableFeatures, AdminUser>();
 
 function SortIcon({ sorted }: { sorted: false | "asc" | "desc" }) {
   if (!sorted)
@@ -417,7 +443,7 @@ function SortIcon({ sorted }: { sorted: false | "asc" | "desc" }) {
   );
 }
 
-function UsersPanel({ currentUserId }: { currentUserId: string }) {
+export function UsersPanel({ currentUserId }: { currentUserId: string }) {
   const qc = useQueryClient();
   const [globalFilter, setGlobalFilter] = useState("");
   const [sorting, setSorting] = useState<SortingState>([]);
@@ -438,7 +464,8 @@ function UsersPanel({ currentUserId }: { currentUserId: string }) {
   };
 
   const columns = useMemo(
-    () => [
+    () =>
+      columnHelper.columns([
       columnHelper.accessor("username", {
         header: "Username",
         cell: (info) => {
@@ -553,21 +580,18 @@ function UsersPanel({ currentUserId }: { currentUserId: string }) {
           );
         },
       }),
-    ],
+      ]),
     [currentUserId],
   );
 
-  const table = useReactTable({
+  const table = useTable({
+    features: userTableFeatures,
     data: users,
     columns,
     state: { globalFilter, sorting },
     onGlobalFilterChange: setGlobalFilter,
     onSortingChange: setSorting,
-    getCoreRowModel: getCoreRowModel(),
-    getFilteredRowModel: getFilteredRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-    getPaginationRowModel: getPaginationRowModel(),
-    initialState: { pagination: { pageSize: 20 } },
+    initialState: { pagination: { pageIndex: 0, pageSize: 20 } },
   });
 
   return (
@@ -660,7 +684,7 @@ function UsersPanel({ currentUserId }: { currentUserId: string }) {
                   key={row.id}
                   className="border-b border-gray-800/50 hover:bg-gray-800/30 transition-colors"
                 >
-                  {row.getVisibleCells().map((cell) => (
+                  {row.getAllCells().map((cell) => (
                     <td key={cell.id} className="px-5 py-3.5">
                       {flexRender(
                         cell.column.columnDef.cell,
@@ -679,7 +703,7 @@ function UsersPanel({ currentUserId }: { currentUserId: string }) {
       {table.getPageCount() > 1 && (
         <div className="px-5 py-3 border-t border-gray-800 flex items-center justify-between text-sm">
           <span className="text-gray-500">
-            Page {table.getState().pagination.pageIndex + 1} of{" "}
+            Page {table.state.pagination.pageIndex + 1} of{" "}
             {table.getPageCount()}
           </span>
           <div className="flex items-center gap-1">
