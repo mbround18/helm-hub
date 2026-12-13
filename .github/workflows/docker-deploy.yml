@@ -1,12 +1,9 @@
 name: Docker Deploy
 
+# Manual only for now: a release is `gh workflow run docker-deploy.yml`
+# (or Actions -> Run workflow) on main. Restore the push and pull_request
+# triggers to release on every merge again.
 on:
-  push:
-    branches:
-      - main
-  pull_request:
-    branches:
-      - main
   workflow_dispatch:
 
 # example change to trigger ci 11
